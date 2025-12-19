@@ -1,0 +1,66 @@
+segments = { sol ~ (block | text | interp)* ~ eol }
+
+// I don't care if it's the beggining/end of the file OR the line
+sol = _{ SOI | NEWLINE }
+eol = _{ EOI | NEWLINE }
+esc = { "\\" ~ ANY } // Consumes a character to avoid having it get parsed
+
+interp       = { interp_start ~ interp_inner ~ interp_stop }
+interp_start = _{ "<%" }
+interp_stop  = _{ "%>" }
+interp_inner = @{ js* }
+
+likely_invalid_js = { &interp_stop }
+
+text = { (escaped_text | plain_text)+ }
+plain_text = { (!interp_start ~ !escaped_text ~ !block_start ~ ANY)+ }
+// This is it's own symbol because we'll want to remove the backslash before
+// sending output text to a markdown renderer. Escaped characters in JS don't
+// need this treatment so long as we correctly detect <% and %> delimiters
+escaped_text = { "\\" ~ interp_start }
+
+// text = @{ (!escaped_interp ~ !interp_start ~ !block_start ~ ANY)+ }
+
+js = { comment | string | curly | js_token }
+js_token = { (!interp_stop ~ !"'" ~ !"\"" ~ !"`" ~ !"{" ~ !"}" ~ !comment_start ~ ANY)+ }
+
+comment = { block_cmt | line_cmt }
+comment_start = { block_cmt_start | line_cmt_start }
+
+block_cmt = _{ block_cmt_start ~ block_cmt_inner ~ (block_cmt_stop | likely_invalid_js) }
+block_cmt_start = _{ "/*" }
+block_cmt_stop = _{ "*/" }
+block_cmt_inner = _{ (!block_cmt_stop ~ ANY)* }
+
+line_cmt = _{ line_cmt_start ~ line_cmt_inner ~ line_cmt_stop }
+line_cmt_start = _{ "//" }
+line_cmt_stop = _{ &NEWLINE | &interp_stop }
+line_cmt_inner = _{ (!line_cmt_stop ~ ANY)* }
+
+string          = { string_single | string_double | string_backtick }
+string_single   = { "'" ~ string_single_inner ~ "'" }
+string_double   = { "\"" ~ string_double_inner ~ "\"" }
+string_backtick = { "`" ~ string_backtick_inner ~ "`" }
+
+string_single_inner   = { ("\\" ~ ANY | !"'" ~ ANY)* }
+string_double_inner   = { ("\\" ~ ANY | !"\"" ~ ANY)* }
+string_backtick_inner = { ("\\" ~ ANY | !"`" ~ (js_interp | ANY))* }
+
+js_interp       = { js_interp_start ~ js_interp_inner ~ js_interp_stop }
+js_interp_start = { "${" }
+js_interp_stop  = { "}" }
+js_interp_inner = { js* }
+
+curly       = { curly_start ~ curly_inner ~ (curly_stop | likely_invalid_js) }
+curly_start = { "{" }
+curly_stop  = { "}" }
+curly_inner = { js* }
+
+// Make block rule more lenient - allow unclosed blocks but treat them as text content
+block = { block_start ~ block_inner ~ block_stop? }
+block_start = { block_delim ~ (tag_name?) ~ eol }
+block_stop  = _{ block_delim ~ eol }
+block_delim = _{ sol ~ "```" }
+tag_name   = { ASCII_ALPHANUMERIC+ }
+// Content until proper closing or EOI
+block_inner   = { (!block_stop ~ ANY)* }
